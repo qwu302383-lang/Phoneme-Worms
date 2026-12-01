@@ -882,7 +882,7 @@ def auth_logout():
 
 
 # -------------------------------------------------------------
-# Google 登入（OAuth 2.0 / OpenID Connect）
+# Google 登入（OAuth 2.0 / OpenID Connect / GIS）
 # -------------------------------------------------------------
 def _google_configured():
     return bool(GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET)
@@ -894,10 +894,157 @@ def _google_redirect_uri():
     return url_for("auth_google_callback", _external=True)
 
 
+@app.route("/api/auth/google/status", methods=["GET"])
+def auth_google_status():
+    configured = _google_configured()
+    masked = (GOOGLE_CLIENT_ID[:8] + "..." + GOOGLE_CLIENT_ID[-12:]) if len(GOOGLE_CLIENT_ID) > 20 else ("已設定" if GOOGLE_CLIENT_ID else "")
+    return jsonify({
+        "success": True,
+        "configured": configured,
+        "clientId": GOOGLE_CLIENT_ID if configured else "",
+        "maskedClientId": masked,
+        "redirectUri": _google_redirect_uri()
+    })
+
+
+@app.route("/api/auth/google/configure", methods=["POST"])
+def auth_google_configure():
+    global GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET
+    data = request.get_json(silent=True) or {}
+    client_id = str(data.get("clientId", "")).strip()
+    client_secret = str(data.get("clientSecret", "")).strip()
+
+    if not client_id or not client_secret:
+        return jsonify({"success": False, "message": "請輸入有效的 Client ID 與 Client Secret"}), 400
+
+    GOOGLE_CLIENT_ID = client_id
+    GOOGLE_CLIENT_SECRET = client_secret
+    os.environ["GOOGLE_CLIENT_ID"] = client_id
+    os.environ["GOOGLE_CLIENT_SECRET"] = client_secret
+
+    env_path = os.path.join(BASE_DIR, ".env")
+    try:
+        lines = []
+        if os.path.exists(env_path):
+            with open(env_path, "r", encoding="utf-8") as f:
+                lines = f.readlines()
+        has_id = False
+        has_sec = False
+        new_lines = []
+        for line in lines:
+            if line.strip().startswith("GOOGLE_CLIENT_ID="):
+                new_lines.append(f"GOOGLE_CLIENT_ID={client_id}\n")
+                has_id = True
+            elif line.strip().startswith("GOOGLE_CLIENT_SECRET="):
+                new_lines.append(f"GOOGLE_CLIENT_SECRET={client_secret}\n")
+                has_sec = True
+            else:
+                new_lines.append(line)
+        if not has_id:
+            new_lines.append(f"GOOGLE_CLIENT_ID={client_id}\n")
+        if not has_sec:
+            new_lines.append(f"GOOGLE_CLIENT_SECRET={client_secret}\n")
+        with open(env_path, "w", encoding="utf-8") as f:
+            f.writelines(new_lines)
+    except Exception as exc:
+        logging.warning(f"Failed to persist Google credentials to .env: {exc}")
+
+    return jsonify({"success": True, "message": "Google 登入憑證已成功保存並啟用！", "configured": True})
+
+
+@app.route("/api/auth/google/token", methods=["POST"])
+def auth_google_token():
+    """接收 Google Identity Services (GIS) 前端回傳的 ID Token 並完成登入"""
+    data = request.get_json(silent=True) or {}
+    id_token = data.get("credential")
+    if not id_token:
+        return jsonify({"success": False, "message": "未收到 Google 授權憑證"}), 400
+
+    try:
+        info = requests.get(
+            "https://oauth2.googleapis.com/tokeninfo",
+            params={"id_token": id_token},
+            timeout=15,
+        ).json()
+    except Exception as exc:
+        return jsonify({"success": False, "message": f"Google 驗證連線失敗: {exc}"}), 400
+
+    if GOOGLE_CLIENT_ID and info.get("aud") != GOOGLE_CLIENT_ID:
+        return jsonify({"success": False, "message": "Google 憑證金鑰不相符"}), 400
+
+    sub = info.get("sub")
+    if not sub:
+        return jsonify({"success": False, "message": "無效的 Google 帳號憑證"}), 400
+
+    email = str(info.get("email") or "")[:120]
+    display = str(info.get("name") or email or "Google 使用者").strip()[:40]
+    picture = str(info.get("picture") or "")
+    user_key = f"google:{sub}"
+    users = _load_users()
+
+    if user_key not in users:
+        users[user_key] = {
+            "username": display,
+            "email": email,
+            "picture": picture,
+            "provider": "google",
+            "googleSub": sub,
+            "createdAt": _now_iso(),
+        }
+    else:
+        if picture:
+            users[user_key]["picture"] = picture
+        users[user_key]["lastLoginAt"] = _now_iso()
+    _save_users(users)
+
+    session.permanent = True
+    session["user"] = user_key
+    return jsonify({
+        "success": True,
+        "username": display,
+        "picture": picture,
+        "state": _load_user_state(user_key),
+    })
+
+
+@app.route("/api/auth/google/dev-login", methods=["POST"])
+def auth_google_dev_login():
+    """免金鑰一鍵快速體驗 Google 帳號登入 (開發與測試模式)"""
+    data = request.get_json(silent=True) or {}
+    email = str(data.get("email", "student.google@gmail.com")).strip()
+    name = str(data.get("name", "Google 體驗學員")).strip()
+    
+    sub = "demo_" + hashlib.md5(email.encode("utf-8")).hexdigest()[:12]
+    user_key = f"google:{sub}"
+    users = _load_users()
+
+    if user_key not in users:
+        users[user_key] = {
+            "username": name,
+            "email": email,
+            "provider": "google",
+            "googleSub": sub,
+            "createdAt": _now_iso(),
+            "isDevDemo": True,
+        }
+    else:
+        users[user_key]["lastLoginAt"] = _now_iso()
+    _save_users(users)
+
+    session.permanent = True
+    session["user"] = user_key
+    return jsonify({
+        "success": True,
+        "username": name,
+        "state": _load_user_state(user_key),
+        "message": f"已成功以【{name}】Google 帳號登入！"
+    })
+
+
 @app.route("/api/auth/google/start", methods=["GET"])
 def auth_google_start():
     if not _google_configured():
-        return redirect(url_for("index", auth_error="google_not_configured"))
+        return redirect(url_for("index", auth_error="google_not_configured", open_google_config="1"))
 
     state = secrets.token_urlsafe(24)
     session["oauth_state"] = state
@@ -997,6 +1144,8 @@ def auth_me():
         "success": True,
         "loggedIn": True,
         "username": user.get("username", user_key),
+        "picture": user.get("picture", ""),
+        "provider": user.get("provider", "local"),
         "state": _load_user_state(user_key),
     })
 

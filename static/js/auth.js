@@ -10,6 +10,11 @@ function authEscapeHtml(text) {
 
 const AuthModule = {
   currentUser: null,
+  currentProvider: null,
+  currentPicture: null,
+  isGoogleConfigured: false,
+  googleClientId: null,
+  googleRedirectUri: null,
   _pushTimer: null,
   _mode: 'login',
 
@@ -18,8 +23,51 @@ const AuthModule = {
       e.preventDefault();
       this.submit();
     });
+    await this.checkGoogleStatus();
     this.handleAuthRedirect();
     await this.refreshSession();
+  },
+
+  /** 檢查後端 Google OAuth 憑證設定狀態 */
+  async checkGoogleStatus() {
+    try {
+      const res = await fetch('/api/auth/google/status');
+      const data = await res.json();
+      if (data && data.success) {
+        this.isGoogleConfigured = !!data.configured;
+        this.googleClientId = data.clientId || null;
+        this.googleRedirectUri = data.redirectUri || null;
+        if (this.isGoogleConfigured && this.googleClientId) {
+          this.initGoogleIdentityServices();
+        }
+      }
+    } catch (e) {
+      console.warn('Google status check failed:', e);
+    }
+  },
+
+  /** 初始化 Google Identity Services (GIS) */
+  initGoogleIdentityServices() {
+    if (typeof window.google !== 'undefined' && window.google.accounts?.id && this.googleClientId) {
+      try {
+        window.google.accounts.id.initialize({
+          client_id: this.googleClientId,
+          callback: (response) => this.handleGoogleCredentialResponse(response),
+          auto_select: false
+        });
+      } catch (err) {
+        console.warn('GIS initialization error:', err);
+      }
+    }
+  },
+
+  /** 點擊 Google 登入入口：已設定直接跳轉 Google 授權，未設定則開啟精靈引導 */
+  loginWithGoogle() {
+    if (this.isGoogleConfigured) {
+      window.location.href = '/api/auth/google/start';
+    } else {
+      this.openGoogleConfigModal();
+    }
   },
 
   /** 處理從 Google 登入導回時的網址參數（?login=google 或 ?auth_error=...） */
@@ -32,10 +80,13 @@ const AuthModule = {
     }
     const login = url.searchParams.get('login');
     const errorCode = url.searchParams.get('auth_error');
-    if (!login && !errorCode) return;
+    const openConfig = url.searchParams.get('open_google_config');
+
+    if (!login && !errorCode && !openConfig) return;
 
     url.searchParams.delete('login');
     url.searchParams.delete('auth_error');
+    url.searchParams.delete('open_google_config');
     const clean = url.pathname + (url.search ? url.search : '') + url.hash;
     window.history.replaceState({}, '', clean);
 
@@ -44,8 +95,13 @@ const AuthModule = {
       return;
     }
 
+    if (openConfig === '1' || errorCode === 'google_not_configured') {
+      this.openGoogleConfigModal();
+      return;
+    }
+
     const messages = {
-      google_not_configured: '⚠️ Google 登入尚未啟用（管理員需設定 GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET）',
+      google_not_configured: '⚠️ Google 登入尚未啟用（請設定 GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET）',
       google_cancelled: '已取消 Google 登入',
       google_state: '登入驗證逾時，請再試一次',
       google_token: 'Google 驗證失敗，請再試一次',
@@ -54,6 +110,146 @@ const AuthModule = {
       google_no_code: 'Google 未回傳授權碼，請再試一次'
     };
     showToast(messages[errorCode] || 'Google 登入失敗，請再試一次', 4200);
+  },
+
+  /* ---------- Google 登入設定與快速體驗彈窗 ---------- */
+
+  openGoogleConfigModal() {
+    const modal = document.getElementById('googleConfigModal');
+    if (!modal) return;
+    const uriEl = document.getElementById('googleRedirectUriCode');
+    if (uriEl) {
+      uriEl.textContent = this.googleRedirectUri || (window.location.origin + '/api/auth/google/callback');
+    }
+    const errEl = document.getElementById('googleConfigError');
+    if (errEl) errEl.style.display = 'none';
+    modal.style.display = 'flex';
+  },
+
+  closeGoogleConfigModal() {
+    const modal = document.getElementById('googleConfigModal');
+    if (modal) modal.style.display = 'none';
+  },
+
+  /** 免金鑰一鍵快速體驗 Google 登入 */
+  async devGoogleLogin() {
+    const btn = event?.currentTarget;
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = '<span>⏳ 體驗帳號登入中…</span>';
+    }
+    try {
+      const res = await fetch('/api/auth/google/dev-login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: 'student.google@gmail.com',
+          name: 'Google 體驗學員'
+        })
+      });
+      const data = await res.json();
+      if (!data || !data.success) {
+        showToast((data && data.message) || '登入失敗', 3500);
+        return;
+      }
+      this.currentUser = data.username;
+      this.currentProvider = 'google';
+      await this.applyServerState(data.state || {});
+      this.renderUserUI();
+      this.refreshLocalViews();
+      this.closeGoogleConfigModal();
+      this.closeModal();
+      showToast('✅ 已成功以 Google 體驗帳號登入，生字雲端同步已開啟！', 4000);
+    } catch (err) {
+      showToast('連線失敗，請檢查伺服器狀態', 3500);
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = '<span>✨ 一鍵以 Google 帳號登入 (體驗模式)</span>';
+      }
+    }
+  },
+
+  /** 儲存正式 Google Cloud 憑證 */
+  async saveGoogleConfig() {
+    const clientId = (document.getElementById('googleClientIdInput')?.value || '').trim();
+    const clientSecret = (document.getElementById('googleClientSecretInput')?.value || '').trim();
+    const errEl = document.getElementById('googleConfigError');
+    const saveBtn = document.getElementById('btnSaveGoogleConfig');
+
+    if (!clientId || !clientSecret) {
+      if (errEl) {
+        errEl.textContent = '請完整輸入 Client ID 與 Client Secret';
+        errEl.style.display = 'block';
+      }
+      return;
+    }
+
+    if (saveBtn) {
+      saveBtn.disabled = true;
+      saveBtn.textContent = '儲存憑證中…';
+    }
+
+    try {
+      const res = await fetch('/api/auth/google/configure', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ clientId, clientSecret })
+      });
+      const data = await res.json();
+      if (!data || !data.success) {
+        if (errEl) {
+          errEl.textContent = (data && data.message) || '儲存失敗';
+          errEl.style.display = 'block';
+        }
+        return;
+      }
+
+      this.isGoogleConfigured = true;
+      this.googleClientId = clientId;
+      showToast('🎉 Google 登入憑證已成功保存！即刻為您導向 Google 登入…', 3500);
+      this.closeGoogleConfigModal();
+      setTimeout(() => {
+        window.location.href = '/api/auth/google/start';
+      }, 800);
+    } catch (err) {
+      if (errEl) {
+        errEl.textContent = '網路連線失敗，請稍後再試';
+        errEl.style.display = 'block';
+      }
+    } finally {
+      if (saveBtn) {
+        saveBtn.disabled = false;
+        saveBtn.textContent = '💾 儲存並正式啟用 Google 登入';
+      }
+    }
+  },
+
+  /** 處理 Google Identity Services ID Token 回傳 */
+  async handleGoogleCredentialResponse(response) {
+    if (!response || !response.credential) return;
+    try {
+      const res = await fetch('/api/auth/google/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ credential: response.credential })
+      });
+      const data = await res.json();
+      if (!data || !data.success) {
+        showToast((data && data.message) || 'Google 驗證失敗', 3500);
+        return;
+      }
+      this.currentUser = data.username;
+      this.currentProvider = 'google';
+      this.currentPicture = data.picture || null;
+      await this.applyServerState(data.state || {});
+      this.renderUserUI();
+      this.refreshLocalViews();
+      this.closeModal();
+      showToast(`✅ 歡迎【${data.username}】，已透過 Google 帳號登入！`, 3600);
+    } catch (e) {
+      showToast('Google 登入驗證過程發生錯誤', 3500);
+    }
   },
 
   /* ---------- 彈窗控制 ---------- */
@@ -189,6 +385,8 @@ const AuthModule = {
       }
       if (data && data.loggedIn) {
         this.currentUser = data.username;
+        this.currentProvider = data.provider || 'local';
+        this.currentPicture = data.picture || null;
         await this.applyServerState(data.state || {});
       }
     } catch (e) {
@@ -289,22 +487,39 @@ const AuthModule = {
     const container = document.getElementById('sidebarAccount');
     if (container) {
       if (this.currentUser) {
+        const isGoogle = this.currentProvider === 'google';
+        const avatarHtml = this.currentPicture
+          ? `<img src="${authEscapeHtml(this.currentPicture)}" class="avatar-img" alt="avatar" />`
+          : (isGoogle
+              ? `<span class="google-avatar-icon">
+                  <svg width="18" height="18" viewBox="0 0 48 48"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>
+                 </span>`
+              : '👤');
         container.innerHTML = `
-          <div class="account-card logged-in">
-            <span class="account-avatar">👤</span>
+          <div class="account-card logged-in ${isGoogle ? 'google-account' : ''}">
+            <span class="account-avatar">${avatarHtml}</span>
             <span class="account-info">
               <strong>${authEscapeHtml(this.currentUser)}</strong>
-              <small>☁️ 收藏已雲端同步</small>
+              <small>${isGoogle ? '🔵 Google 雲端同步中' : '☁️ 收藏已雲端同步'}</small>
             </span>
             <button type="button" class="account-action-btn" onclick="AuthModule.logout()">登出</button>
           </div>`;
       } else {
         container.innerHTML = `
-          <button type="button" class="account-card logged-out" onclick="AuthModule.openModal('login')">
+          <button type="button" class="btn-google-sidebar" onclick="AuthModule.loginWithGoogle()" title="使用 Google 帳號快速登入">
+            <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
+              <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
+              <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>
+              <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>
+              <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>
+            </svg>
+            <span>Google 快速登入</span>
+          </button>
+          <button type="button" class="account-card logged-out" onclick="AuthModule.openModal('login')" style="margin-top: 6px;">
             <span class="account-avatar">👤</span>
             <span class="account-info">
-              <strong>登入 / 註冊</strong>
-              <small>登入後收藏永久保存</small>
+              <strong>帳號密碼登入</strong>
+              <small>自訂帳號 / 註冊</small>
             </span>
             <span class="account-chevron">›</span>
           </button>`;
@@ -312,7 +527,7 @@ const AuthModule = {
     }
 
     const mobileBtn = document.getElementById('mobileAccountBtn');
-    if (mobileBtn) mobileBtn.textContent = this.currentUser ? '👤' : '登入';
+    if (mobileBtn) mobileBtn.textContent = this.currentUser ? (this.currentProvider === 'google' ? 'G' : '👤') : '登入';
 
     const syncHint = document.getElementById('wbSyncHint');
     if (syncHint) syncHint.style.display = this.currentUser ? 'none' : 'flex';
