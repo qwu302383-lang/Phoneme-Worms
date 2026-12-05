@@ -486,8 +486,8 @@ def _normalize_ocr_words(items):
         if not isinstance(item, dict):
             continue
         word = str(item.get("word", "")).strip()
-        # 去掉 "1." "2)" "•" "-" 等編號與項目符號
-        word = re.sub(r"^[\s\d\.\)\(、•·\-–—:：]+", "", word).strip()
+        # 去掉 "1." "2)" "•" "*" "-" 等編號與項目符號
+        word = re.sub(r"^[\s\d\.\)\(、•·\*★☆※▪▸●○\-–—:：]+", "", word).strip()
         if not word or not re.search(r"[A-Za-z]", word):
             continue
         key = re.sub(r"\s+", " ", word.lower())
@@ -662,6 +662,77 @@ The user is building a PHRASE book, not a single-word list.
         "message": "AI 圖片辨識暫時無法完成（模型忙碌或逾時）。請稍等 10~30 秒後再按一次「重新辨識圖片單字」。",
         "detail": last_error
     }), 503
+
+
+@app.route("/api/wordbook/ai-parse", methods=["POST"])
+def ai_parse_wordbook_text():
+    """使用 Gemini AI 智能解析使用者貼上的混雜單字文字，精準分離英文單字、詞性與中文釋義。"""
+    data = request.get_json(silent=True) or {}
+    raw_text = str(data.get("text", "")).strip()
+    req_kind = str(data.get("kind", "word") or "word").strip().lower()
+    is_phrase = req_kind == "phrase"
+
+    if not raw_text:
+        return jsonify({"success": False, "message": "請輸入要解析的文字內容"}), 400
+
+    if not GEMINI_API_KEY:
+        return jsonify({"success": False, "fallback": True, "message": "未設定 GEMINI_API_KEY，將改用本機智慧解析"}), 200
+
+    target_desc = "英文片語或慣用語" if is_phrase else "英文單字"
+    prompt = f"""你是專業的英語教學與詞彙資料處理助手。請將下方使用者貼上的混雜筆記文字，精準拆解並整理為結構化的 JSON 陣列。
+
+處理規則：
+1. 必須去除開頭或結尾的項目符號與編號（如 `*`、`•`、`1.`、`2)`、`-`、`★` 等）。
+2. `word` 欄位只能包含純淨的{target_desc}（不含詞性括號、不含中文、不含項目符號），例如 `triumph`、`scramble`、`look forward to`。
+3. `pos` 欄位請精準擷取或判斷詞性，統一使用標準簡寫如 `n.`、`v.`、`adj.`、`adv.`、`prep.`、`conj.`、`pron.`、`phr.`、`idiom`（若原文有標示如 `(n)`、`(v)`、`n./v.` 請轉為標準格式如 `n.`、`v.`、`n./v.`；若原文未標示詞性，請依英文單字與中文釋義自動判斷最合理的詞性）。
+4. `definition` 欄位只能包含乾淨的繁體中文釋義（不含英文單字、不含詞性標記如 `(n)` 或 `n.`），保留語意說明括號如 `（尤指體育的）訓練，鍛鍊`。
+5. 若原文沒有音標或例句，可留空字串 `""`。
+6. 請直接回傳合法的 JSON 陣列格式，不要附加任何 markdown 說明文字。
+
+格式範例：
+[
+  {{"word": "triumph", "pos": "n.", "definition": "勝利；巨大成功"}},
+  {{"word": "scramble", "pos": "v.", "definition": "爭搶；倉促行動"}}
+]
+
+待解析文字如下：
+{raw_text[:12000]}"""
+
+    models_to_try = _build_ocr_models()
+    for model_name in models_to_try:
+        try:
+            endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={GEMINI_API_KEY}"
+            payload = {
+                "contents": [{"parts": [{"text": prompt}]}],
+                "generationConfig": {
+                    "temperature": 0.1,
+                    "responseMimeType": "application/json",
+                }
+            }
+            resp = requests.post(endpoint, json=payload, timeout=25)
+            if resp.status_code != 200:
+                continue
+            res_json = resp.json()
+            candidates = res_json.get("candidates") or []
+            if not candidates:
+                continue
+            raw_out = _extract_candidate_text(candidates[0])
+            if not raw_out:
+                continue
+            cleaned_json = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_out.strip(), flags=re.IGNORECASE)
+            parsed = json.loads(cleaned_json)
+            if isinstance(parsed, dict):
+                parsed = parsed.get("words") or parsed.get("items") or parsed.get("data") or []
+            if not isinstance(parsed, list) or len(parsed) == 0:
+                continue
+            normalized = _normalize_ocr_words(parsed)
+            if normalized:
+                return jsonify({"success": True, "words": normalized, "model": model_name})
+        except Exception as exc:
+            logging.warning(f"AI parse failed on {model_name}: {exc}")
+            continue
+
+    return jsonify({"success": False, "fallback": True, "message": "AI 解析暫時無回應，已自動切換本機智慧解析"}), 200
 
 
 # -------------------------------------------------------------

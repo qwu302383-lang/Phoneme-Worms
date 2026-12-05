@@ -3,67 +3,108 @@
  */
 /**
  * 智慧中英雙向自動分離器
- * 將混在一起輸入的 "noble 高貴的；貴族的" 或 "workout（尤指體育的）訓練，鍛鍊"
- * 自動乾淨拆解為純英文單字與純中文釋義，絕不殘留 "自訂詞彙"
+ * 將混在一起輸入的 "* triumph (n) 勝利；巨大成功"、"noble 高貴的；貴族的" 或 "workout（尤指體育的）訓練，鍛鍊"
+ * 自動乾淨拆解為純英文單字、標準詞性與純中文釋義，絕不殘留 "自訂詞彙" 或項目符號
  */
 function smartSplitEnZh(rawWord, rawDef, defaultPos = 'n.') {
-  let word = (rawWord || '').trim();
-  let defin = (rawDef || '').trim();
+  const stripMarkers = (s) => String(s || '')
+    .replace(/^[\s*•·★☆※▪▸●○\-–—]+/, '')
+    .replace(/^(?:\(?\d{1,3}[\)\.\、\]]\s*)/, '')
+    .trim();
+
+  const normalizePos = (rawPos) => {
+    if (!rawPos) return '';
+    const cleaned = String(rawPos).replace(/^[\(\[（\s]+|[\)\]）\s]+$/g, '').trim();
+    const parts = cleaned.split('/').map(p => {
+      const m = p.trim().match(/^(vt|vi|v|n|adj|adv|prep|conj|pron|phr|idiom)\.?$/i);
+      if (!m) return '';
+      const low = m[1].toLowerCase();
+      if (low === 'idiom') return 'idiom';
+      if (low === 'vt' || low === 'vi') return 'v.';
+      return low + '.';
+    }).filter(Boolean);
+    return Array.from(new Set(parts)).join('/');
+  };
+
+  let word = stripMarkers(rawWord);
+  let defin = String(rawDef || '').trim();
+
+  // 若舊資料因錯誤導致 word 與 definition 完全相同，視為定義待重新拆解
+  if (defin && stripMarkers(defin) === word) {
+    defin = '';
+  }
 
   const isDummyDef = !defin || ['自訂詞彙', '自訂片語', '圖片識別單字', '圖片識別片語', '自訂單字'].includes(defin);
+  const posInWordRegex = /[\(\[（]\s*(?:vt|vi|v|n|adj|adv|prep|conj|pron|phr|idiom)\.?(?:\s*\/\s*(?:vt|vi|v|n|adj|adv|prep|conj|pron|phr|idiom)\.?)*\s*[\)\]）]/i;
   const hasZhInWord = /[\u4e00-\u9fff]/.test(word);
+  const hasPosInWord = posInWordRegex.test(word);
 
-  // 若英文欄位純英文且定義已是有效中文，直接回傳
-  if (!hasZhInWord && !isDummyDef && defin) {
-    return { word, definition: defin, pos: defaultPos };
-  }
-
-  // 合併待解析文字 (若定義為 dummy 則只取 word)
-  const combined = (isDummyDef || !defin) ? word : `${word} ${defin}`;
-
-  // 1. 檢查常見分隔符：- , : / \t — –
-  const delimParts = combined.split(/\s*[\-\:\t\/\—\–\,]+\s*/);
-  if (delimParts.length >= 2 && delimParts[0] && delimParts[1]) {
-    const p1 = delimParts[0].trim();
-    const p2 = delimParts.slice(1).join(' ').trim();
-    const p1HasEn = /[a-zA-Z]/.test(p1) && !/[\u4e00-\u9fff]/.test(p1);
-    const p2HasEn = /[a-zA-Z]/.test(p2) && !/[\u4e00-\u9fff]/.test(p2);
-    if (p1HasEn) {
-      return { word: p1, definition: p2, pos: defaultPos };
-    } else if (p2HasEn) {
-      return { word: p2, definition: p1, pos: defaultPos };
-    }
-  }
-
-  // 2. 匹配開頭英文 + 可選括號/詞性 + 中文釋義 (例如: "noble 高貴的；貴族的" 或 "workout（尤指體育的）訓練，鍛鍊")
-  const m = combined.match(/^([a-zA-Z\s\-\'\.]+?)\s*([（\(][^）\)]*?[）\)])?\s*([\u4e00-\u9fff（].*)$/);
-  if (m) {
-    const enPart = m[1].trim();
-    const bracket = (m[2] || '').trim();
-    let zhPart = (m[3] || '').trim();
-    let detectedPos = defaultPos;
-
-    if (bracket) {
-      const posMatch = bracket.match(/(n|v|adj|adv|prep|conj|pron|phr)\.?/i);
-      if (posMatch) {
-        detectedPos = posMatch[0].toLowerCase();
-        if (!detectedPos.endsWith('.')) detectedPos += '.';
-      } else {
-        zhPart = `${bracket} ${zhPart}`.trim();
+  // 若英文欄位已純淨且定義已是有效中文，只檢查定義開頭是否殘留詞性標記
+  if (!hasZhInWord && !hasPosInWord && !isDummyDef && defin) {
+    let cleanDef = defin;
+    let outPos = defaultPos;
+    const defPosMatch = cleanDef.match(/^[\(\[（]?\s*((?:vt|vi|v|n|adj|adv|prep|conj|pron|phr|idiom)\.?(?:\s*\/\s*(?:vt|vi|v|n|adj|adv|prep|conj|pron|phr|idiom)\.?)*)\s*[\)\]）]?\s*(.*)$/i);
+    if (defPosMatch && defPosMatch[2] && /[\u4e00-\u9fff]/.test(defPosMatch[2])) {
+      const np = normalizePos(defPosMatch[1]);
+      if (np) {
+        outPos = np;
+        cleanDef = defPosMatch[2].trim();
       }
     }
-    return { word: enPart, definition: zhPart, pos: detectedPos };
+    return { word, definition: cleanDef, pos: outPos };
   }
 
-  // 3. 匹配中文在先，英文在後：例如 "高貴的 noble"
-  const mRev = combined.match(/^([\u4e00-\u9fff\s\，\；\、\。\（\）\(\)]+)\s+([a-zA-Z\s\-\'\.]+)$/);
+  // 合併待解析文字
+  const combined = stripMarkers((isDummyDef || !defin) ? word : `${word} ${defin}`);
+
+  // 1. 檢查明確的雙欄分隔符（tab、破折號、冒號），避免誤切英文連字號(well-known)或中文逗號
+  const delimMatch = combined.match(/^(.+?)\s*(?:\t+|\s+[\-\—\–]+\s+|\s*[:：]\s*)\s*(.+)$/);
+  if (delimMatch) {
+    const p1 = stripMarkers(delimMatch[1]);
+    const p2 = delimMatch[2].trim();
+    const p1IsEn = /[a-zA-Z]/.test(p1) && !/[\u4e00-\u9fff]/.test(p1);
+    const p2IsEn = /[a-zA-Z]/.test(p2) && !/[\u4e00-\u9fff]/.test(p2);
+    if (p1IsEn && /[\u4e00-\u9fff]/.test(p2)) {
+      const sub = smartSplitEnZh(`${p1} ${p2}`, '', defaultPos);
+      if (sub.word && sub.definition) return sub;
+    } else if (p2IsEn && /[\u4e00-\u9fff]/.test(p1)) {
+      const sub = smartSplitEnZh(`${p2} ${p1}`, '', defaultPos);
+      if (sub.word && sub.definition) return sub;
+    }
+  }
+
+  // 2. 匹配：英文單字/片語 + 可選詞性標記 (n)/(v.)/[adj.]/n. + 中文釋義（可含中文前括號如（尤指體育的））
+  const m = combined.match(/^([a-zA-Z][a-zA-Z0-9\s\-\'\.\/]*?)\s*(?:([\(\[（]\s*(?:vt|vi|v|n|adj|adv|prep|conj|pron|phr|idiom)\.?(?:\s*\/\s*(?:vt|vi|v|n|adj|adv|prep|conj|pron|phr|idiom)\.?)*\s*[\)\]）])|\b((?:vt|vi|v|n|adj|adv|prep|conj|pron|phr|idiom)\.(?:\s*\/\s*(?:vt|vi|v|n|adj|adv|prep|conj|pron|phr|idiom)\.)*))?\s*[\-\—\–:：\/]?\s*([\u4e00-\u9fff（\(].*)$/i);
+  if (m) {
+    let enPart = stripMarkers(m[1]).replace(/\s+(?:vt|vi|v|n|adj|adv|prep|conj|pron|phr)\.?$/i, '').trim();
+    const rawPosTag = m[2] || m[3] || '';
+    let zhPart = (m[4] || '').trim();
+    let detectedPos = normalizePos(rawPosTag) || defaultPos;
+
+    // 若中文開頭仍是另一個詞性括號（例如 "triumph (n) (v) 勝利"），一併提取
+    const extraPos = zhPart.match(/^[\(\[（]\s*((?:vt|vi|v|n|adj|adv|prep|conj|pron|phr|idiom)\.?(?:\s*\/\s*(?:vt|vi|v|n|adj|adv|prep|conj|pron|phr|idiom)\.?)*)\s*[\)\]）]\s*(.*)$/i);
+    if (extraPos && extraPos[2]) {
+      const np2 = normalizePos(extraPos[1]);
+      if (np2) {
+        detectedPos = np2;
+        zhPart = extraPos[2].trim();
+      }
+    }
+
+    if (enPart) {
+      return { word: enPart, definition: zhPart || defin || enPart, pos: detectedPos };
+    }
+  }
+
+  // 3. 匹配中文在先，英文在後：例如 "高貴的 noble (adj.)"
+  const mRev = combined.match(/^([\u4e00-\u9fff\s，；、。（）\(\)]+)\s+([a-zA-Z][a-zA-Z0-9\s\-\'\.]*?)(?:\s*[\(\[（]([^\)）\]]+)[\)\]）])?$/);
   if (mRev) {
-    return { word: mRev[2].trim(), definition: mRev[1].trim(), pos: defaultPos };
-  }
-
-  // 4. 若純英文但定義為空或 dummy
-  if (!hasZhInWord) {
-    return { word, definition: isDummyDef ? word : defin, pos: defaultPos };
+    const np = normalizePos(mRev[3]);
+    return {
+      word: stripMarkers(mRev[2]),
+      definition: mRev[1].trim(),
+      pos: np || defaultPos
+    };
   }
 
   return { word, definition: isDummyDef ? word : defin, pos: defaultPos };
@@ -118,13 +159,14 @@ const AppState = {
       let hasChanges = false;
       const normalized = list.map(item => {
         const parsed = smartSplitEnZh(item.word, item.definition, item.pos);
-        if (parsed.word !== item.word || parsed.definition !== item.definition) {
+        const nextPos = parsed.pos || item.pos || 'n.';
+        if (parsed.word !== item.word || parsed.definition !== item.definition || nextPos !== item.pos) {
           hasChanges = true;
           return {
             ...item,
             word: parsed.word,
             definition: parsed.definition,
-            pos: parsed.pos || item.pos || 'n.'
+            pos: nextPos
           };
         }
         return item;
@@ -220,13 +262,14 @@ const AppState = {
       let hasChanges = false;
       const normalized = list.map(item => {
         const parsed = smartSplitEnZh(item.word, item.definition, item.pos || 'phr.');
-        if (parsed.word !== item.word || parsed.definition !== item.definition) {
+        const nextPos = parsed.pos || item.pos || 'phr.';
+        if (parsed.word !== item.word || parsed.definition !== item.definition || nextPos !== item.pos) {
           hasChanges = true;
           return {
             ...item,
             word: parsed.word,
             definition: parsed.definition,
-            pos: parsed.pos || item.pos || 'phr.'
+            pos: nextPos
           };
         }
         return item;
@@ -1167,7 +1210,7 @@ const WordbookModule = {
     return AppState.addCustomWordToWordbook(entry);
   },
 
-  saveWord() {
+  async saveWord() {
     const isPhrase = this.currentKind === 'phrase';
     const unit = isPhrase ? '片語' : '單字';
     const bookName = isPhrase ? '片語本' : '生字本';
@@ -1221,33 +1264,75 @@ const WordbookModule = {
         return;
       }
 
-      const lines = text.split('\n');
-      let count = 0;
+      const confirmBtn = document.getElementById('btnWbConfirmAdd');
+      const origBtnText = confirmBtn ? confirmBtn.textContent : '';
+      if (confirmBtn) {
+        confirmBtn.disabled = true;
+        confirmBtn.textContent = '🤖 AI 智能拆解詞性與釋義中…';
+      }
 
-      lines.forEach(line => {
-        const trimmed = line.trim();
-        if (!trimmed) return;
-        const parsed = smartSplitEnZh(trimmed, '', isPhrase ? 'phr.' : 'n.');
-        this._addEntry({
-          word: parsed.word,
-          definition: parsed.definition,
-          pos: parsed.pos || (isPhrase ? 'phr.' : 'n.'),
-          category: selectedCategory
+      let aiWords = null;
+      try {
+        const res = await fetch('/api/wordbook/ai-parse', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text, kind: isPhrase ? 'phrase' : 'word' })
         });
-        count++;
-      });
+        const data = await res.json();
+        if (data && data.success && Array.isArray(data.words) && data.words.length > 0) {
+          aiWords = data.words;
+        }
+      } catch (e) {
+        console.warn('AI batch parse fallback to local smartSplitEnZh:', e);
+      } finally {
+        if (confirmBtn) {
+          confirmBtn.disabled = false;
+          confirmBtn.textContent = origBtnText || '確認新增至生字本';
+        }
+      }
+
+      let count = 0;
+      if (aiWords) {
+        aiWords.forEach(item => {
+          const parsed = smartSplitEnZh(item.word, item.definition, item.pos || (isPhrase ? 'phr.' : 'n.'));
+          if (!parsed.word) return;
+          this._addEntry({
+            word: parsed.word,
+            definition: parsed.definition,
+            pos: parsed.pos || item.pos || (isPhrase ? 'phr.' : 'n.'),
+            phonetic: item.phonetic || '',
+            category: selectedCategory
+          });
+          count++;
+        });
+      } else {
+        const lines = text.split('\n');
+        lines.forEach(line => {
+          const trimmed = line.trim();
+          if (!trimmed) return;
+          const parsed = smartSplitEnZh(trimmed, '', isPhrase ? 'phr.' : 'n.');
+          this._addEntry({
+            word: parsed.word,
+            definition: parsed.definition,
+            pos: parsed.pos || (isPhrase ? 'phr.' : 'n.'),
+            category: selectedCategory
+          });
+          count++;
+        });
+      }
 
       if (count === 0) {
-        alert(`未解析出任何有效${unit}！格式如：apple - 蘋果`);
+        alert(`未解析出任何有效${unit}！格式如：* triumph (n) 勝利；巨大成功`);
         return;
       }
 
       this.closeAddModal();
       renderWordbook();
       if (window.VocabModule && !isPhrase) VocabModule.applyFilter(VocabModule.currentFilter);
+      const modeTag = aiWords ? '（AI 已自動分離詞性與中英釋義）' : '（已自動分離詞性與中英釋義）';
       showToast(isPhrase
-        ? `💬 成功批次新增 ${count} 筆片語至片語本！${catSuffix}`
-        : `⭐ 成功批次新增 ${count} 筆單字至個人生字本！${catSuffix}`);
+        ? `💬 成功批次新增 ${count} 筆片語至片語本！${catSuffix}${modeTag}`
+        : `⭐ 成功批次新增 ${count} 筆單字至個人生字本！${catSuffix}${modeTag}`);
 
     } else if (this.currentAddMode === 'ocr') {
       const checkedBoxes = document.querySelectorAll('#wbOcrWordsList input[type="checkbox"]:checked');
