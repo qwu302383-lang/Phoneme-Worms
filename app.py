@@ -718,7 +718,7 @@ def _user_backup_path(user_key):
 
 
 def _empty_state():
-    return {"wordbook": [], "phrases": [], "mastered": [], "stats": {}, "updatedAt": _now_iso()}
+    return {"wordbook": [], "phrases": [], "mastered": [], "wbCategories": [], "stats": {}, "updatedAt": _now_iso()}
 
 
 def _load_user_state(user_key):
@@ -733,7 +733,7 @@ def _load_user_state(user_key):
         return _empty_state()
     state = _empty_state()
     if isinstance(data, dict):
-        for field in ("wordbook", "phrases", "mastered"):
+        for field in ("wordbook", "phrases", "mastered", "wbCategories"):
             if isinstance(data.get(field), list):
                 state[field] = data[field]
         if isinstance(data.get("stats"), dict):
@@ -763,6 +763,7 @@ def _clean_entries(items):
             "exampleTranslation": str(item.get("exampleTranslation") or "")[:2000],
             "dateAdded": str(item.get("dateAdded") or "")[:40],
             "kind": str(item.get("kind") or "")[:20],
+            "category": str(item.get("category") or "").strip()[:60],
         })
     return cleaned
 
@@ -802,6 +803,13 @@ def _merge_states(existing, incoming):
         if text and text not in mastered:
             mastered.append(text)
     result["mastered"] = mastered[:MAX_STATE_ITEMS]
+
+    wb_categories = []
+    for value in (existing.get("wbCategories") or []) + (incoming.get("wbCategories") or []):
+        text = str(value).strip()[:60]
+        if text and text not in wb_categories:
+            wb_categories.append(text)
+    result["wbCategories"] = wb_categories[:100]
 
     stats = {}
     for source in (existing.get("stats") or {}, incoming.get("stats") or {}):
@@ -1170,6 +1178,8 @@ def put_user_state():
         "phrases": _clean_entries(data.get("phrases")),
         "mastered": [str(v) for v in (data.get("mastered") or []) if str(v)][:MAX_STATE_ITEMS]
         if isinstance(data.get("mastered"), list) else [],
+        "wbCategories": [str(v).strip()[:60] for v in (data.get("wbCategories") or []) if str(v).strip()][:100]
+        if isinstance(data.get("wbCategories"), list) else [],
         "stats": data.get("stats") if isinstance(data.get("stats"), dict) else {},
     }
     # merge=True：登入 / 首次同步時聯集兩邊資料，避免任何一邊的收藏消失
@@ -1185,6 +1195,7 @@ def put_user_state():
                 "wordbook": incoming["wordbook"],
                 "phrases": incoming["phrases"],
                 "mastered": incoming["mastered"],
+                "wbCategories": incoming["wbCategories"],
                 "stats": incoming["stats"],
                 "updatedAt": _now_iso(),
             }

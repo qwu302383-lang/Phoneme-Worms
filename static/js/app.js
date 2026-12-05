@@ -75,9 +75,11 @@ const AppState = {
   MASTERED_KEY: 'apex_mastered_words_v1',
   STARRED_KEY: 'apex_starred_words_v1',
   PHRASES_KEY: 'apex_phrases_v1',
+  WB_CATEGORIES_KEY: 'apex_wb_categories_v1',
   STATS_KEY: 'apex_learning_stats_v1',
   THEME_KEY: 'apex_theme_v1',
   ACCENT_KEY: 'apex_accent_v1',
+  DEFAULT_WB_CATEGORIES: ['一次段考', '二次段考', '三次段考'],
 
   /** 收藏變動後通知雲端同步（未登入時為空操作） */
   notifySync() {
@@ -144,6 +146,7 @@ const AppState = {
   addCustomWordToWordbook(wordObj) {
     let list = this.getStarredWords();
     const existingIndex = list.findIndex(item => item.word.toLowerCase() === wordObj.word.toLowerCase());
+    const existingCat = existingIndex >= 0 ? (list[existingIndex].category || '') : '';
     const newEntry = {
       word: wordObj.word.trim(),
       phonetic: (wordObj.phonetic || '').trim(),
@@ -151,6 +154,7 @@ const AppState = {
       definition: (wordObj.definition || '').trim(),
       example: (wordObj.example || '').trim(),
       exampleTranslation: (wordObj.exampleTranslation || '').trim(),
+      category: wordObj.category !== undefined ? String(wordObj.category).trim() : existingCat,
       dateAdded: new Date().toLocaleDateString()
     };
 
@@ -244,6 +248,7 @@ const AppState = {
   addCustomPhraseToWordbook(phraseObj) {
     const list = this.getPhrases();
     const existingIndex = list.findIndex(item => item.word.toLowerCase() === phraseObj.word.toLowerCase());
+    const existingCat = existingIndex >= 0 ? (list[existingIndex].category || '') : '';
     const newEntry = {
       word: phraseObj.word.trim(),
       phonetic: (phraseObj.phonetic || '').trim(),
@@ -251,6 +256,7 @@ const AppState = {
       definition: (phraseObj.definition || '').trim(),
       example: (phraseObj.example || '').trim(),
       exampleTranslation: (phraseObj.exampleTranslation || '').trim(),
+      category: phraseObj.category !== undefined ? String(phraseObj.category).trim() : existingCat,
       dateAdded: new Date().toLocaleDateString(),
       kind: 'phrase'
     };
@@ -277,6 +283,119 @@ const AppState = {
     localStorage.removeItem(this.PHRASES_KEY);
     this.updateStarredBadge();
     this.notifySync();
+  },
+
+  /* ---------- 生字本自訂分類 (Wordbook Categories) ---------- */
+
+  getWordbookCategories() {
+    try {
+      const raw = localStorage.getItem(this.WB_CATEGORIES_KEY);
+      let cats;
+      if (raw === null) {
+        cats = [...this.DEFAULT_WB_CATEGORIES];
+        localStorage.setItem(this.WB_CATEGORIES_KEY, JSON.stringify(cats));
+      } else {
+        cats = JSON.parse(raw);
+        if (!Array.isArray(cats)) cats = [...this.DEFAULT_WB_CATEGORIES];
+      }
+      const seen = new Set(cats.map(c => String(c).trim()).filter(Boolean));
+      // 確保單字／片語中已使用的分類名稱也在清單內
+      [...this.getStarredWords(), ...this.getPhrases()].forEach(item => {
+        const c = (item.category || '').trim();
+        if (c && !seen.has(c)) {
+          seen.add(c);
+          cats.push(c);
+        }
+      });
+      return Array.from(seen);
+    } catch {
+      return [...this.DEFAULT_WB_CATEGORIES];
+    }
+  },
+
+  addWordbookCategory(name) {
+    const clean = String(name || '').trim().slice(0, 30);
+    if (!clean || clean === '全部' || clean === '未分類') return false;
+    const cats = this.getWordbookCategories();
+    if (cats.includes(clean)) return false;
+    cats.push(clean);
+    localStorage.setItem(this.WB_CATEGORIES_KEY, JSON.stringify(cats));
+    this.notifySync();
+    return true;
+  },
+
+  deleteWordbookCategory(name) {
+    const target = String(name || '').trim();
+    if (!target) return false;
+    const cats = this.getWordbookCategories().filter(c => c !== target);
+    localStorage.setItem(this.WB_CATEGORIES_KEY, JSON.stringify(cats));
+
+    // 將原本屬於此分類的單字／片語移回未分類
+    const updateList = (key, list) => {
+      let changed = false;
+      const next = list.map(item => {
+        if ((item.category || '').trim() === target) {
+          changed = true;
+          return { ...item, category: '' };
+        }
+        return item;
+      });
+      if (changed) localStorage.setItem(key, JSON.stringify(next));
+    };
+    updateList(this.STARRED_KEY, this.getStarredWords());
+    updateList(this.PHRASES_KEY, this.getPhrases());
+
+    this.notifySync();
+    return true;
+  },
+
+  renameWordbookCategory(oldName, newName) {
+    const oldClean = String(oldName || '').trim();
+    const newClean = String(newName || '').trim().slice(0, 30);
+    if (!oldClean || !newClean || oldClean === newClean || newClean === '全部' || newClean === '未分類') return false;
+    const cats = this.getWordbookCategories();
+    if (cats.includes(newClean)) return false;
+    const idx = cats.indexOf(oldClean);
+    if (idx === -1) return false;
+    cats[idx] = newClean;
+    localStorage.setItem(this.WB_CATEGORIES_KEY, JSON.stringify(cats));
+
+    const updateList = (key, list) => {
+      let changed = false;
+      const next = list.map(item => {
+        if ((item.category || '').trim() === oldClean) {
+          changed = true;
+          return { ...item, category: newClean };
+        }
+        return item;
+      });
+      if (changed) localStorage.setItem(key, JSON.stringify(next));
+    };
+    updateList(this.STARRED_KEY, this.getStarredWords());
+    updateList(this.PHRASES_KEY, this.getPhrases());
+
+    this.notifySync();
+    return true;
+  },
+
+  setEntryCategory(word, category, isPhrase = false) {
+    const key = isPhrase ? this.PHRASES_KEY : this.STARRED_KEY;
+    const list = isPhrase ? this.getPhrases() : this.getStarredWords();
+    const target = String(word || '').trim().toLowerCase();
+    const cleanCat = String(category || '').trim().slice(0, 30);
+    let changed = false;
+    const next = list.map(item => {
+      if ((item.word || '').trim().toLowerCase() === target) {
+        changed = true;
+        return { ...item, category: cleanCat };
+      }
+      return item;
+    });
+    if (changed) {
+      localStorage.setItem(key, JSON.stringify(next));
+      this.notifySync();
+    }
+    return changed;
   },
 
   getStats() {
@@ -385,6 +504,12 @@ function switchTab(tabId) {
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
+function wbEscapeHtml(text) {
+  return String(text == null ? '' : text).replace(/[&<>"']/g, (c) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[c]));
+}
+
 /**
  * 生字本 (Wordbook) 渲染
  */
@@ -396,17 +521,66 @@ function renderWordbook(filterText = '') {
   const kind = (window.WordbookModule && WordbookModule.currentKind) || 'word';
   const isPhrase = kind === 'phrase';
   const collection = isPhrase ? AppState.getPhrases() : AppState.getStarredWords();
+  const categories = AppState.getWordbookCategories();
+  let currentCat = (window.WordbookModule && WordbookModule.currentCategory) || '__all__';
+  if (currentCat !== '__all__' && currentCat !== '__uncategorized__' && !categories.includes(currentCat)) {
+    currentCat = '__all__';
+    if (window.WordbookModule) WordbookModule.currentCategory = '__all__';
+  }
 
   // 同步分類頁籤與數量
   document.getElementById('wbKindWord')?.classList.toggle('active', !isPhrase);
   document.getElementById('wbKindPhrase')?.classList.toggle('active', isPhrase);
   AppState.updateStarredBadge();
 
+  // 渲染自訂分類標籤列
+  const pillsContainer = document.getElementById('wbCategoryPills');
+  if (pillsContainer) {
+    const countMap = { __all__: collection.length, __uncategorized__: 0 };
+    categories.forEach(c => { countMap[c] = 0; });
+    collection.forEach(item => {
+      const cat = (item.category || '').trim();
+      if (!cat) {
+        countMap.__uncategorized__++;
+      } else {
+        countMap[cat] = (countMap[cat] || 0) + 1;
+      }
+    });
+
+    const makePill = (val, label, count) => {
+      const activeClass = currentCat === val ? 'active' : '';
+      return `<button type="button" class="wb-cat-pill ${activeClass}" data-cat="${wbEscapeHtml(val)}">
+        <span class="wb-cat-name">${wbEscapeHtml(label)}</span>
+        <span class="wb-cat-count">${count}</span>
+      </button>`;
+    };
+
+    let pillsHtml = makePill('__all__', '全部', countMap.__all__);
+    categories.forEach(cat => {
+      pillsHtml += makePill(cat, cat, countMap[cat] || 0);
+    });
+    pillsHtml += makePill('__uncategorized__', '未分類', countMap.__uncategorized__);
+    pillsContainer.innerHTML = pillsHtml;
+
+    pillsContainer.querySelectorAll('.wb-cat-pill').forEach(btn => {
+      btn.onclick = () => {
+        if (window.WordbookModule) {
+          WordbookModule.switchCategory(btn.dataset.cat);
+        }
+      };
+    });
+  }
+
+  // 依分類 + 關鍵字過濾
   const keyword = (filterText || '').toLowerCase();
-  const filtered = collection.filter(w =>
-    (w.word || '').toLowerCase().includes(keyword) ||
-    (w.definition && w.definition.includes(filterText))
-  );
+  const filtered = collection.filter(w => {
+    const itemCat = (w.category || '').trim();
+    if (currentCat === '__uncategorized__' && itemCat !== '') return false;
+    if (currentCat !== '__all__' && currentCat !== '__uncategorized__' && itemCat !== currentCat) return false;
+    if (!keyword && !filterText) return true;
+    return (w.word || '').toLowerCase().includes(keyword) ||
+      (w.definition && w.definition.includes(filterText));
+  });
 
   grid.innerHTML = '';
   if (filtered.length === 0) {
@@ -416,12 +590,20 @@ function renderWordbook(filterText = '') {
       const titleEl = document.getElementById('wbEmptyTitle');
       const descEl = document.getElementById('wbEmptyDesc');
       const addBtn = document.getElementById('wbEmptyAddBtn');
-      if (iconEl) iconEl.textContent = isPhrase ? '💬' : '📖';
-      if (titleEl) titleEl.textContent = isPhrase ? '片語本目前是空的！' : '生字本目前是空的！';
+      const isFilteredCat = currentCat !== '__all__' && collection.length > 0;
+      const catLabel = currentCat === '__uncategorized__' ? '未分類' : currentCat;
+      if (iconEl) iconEl.textContent = isFilteredCat ? '📁' : (isPhrase ? '💬' : '📖');
+      if (titleEl) {
+        titleEl.textContent = isFilteredCat
+          ? `「${catLabel}」目前沒有${isPhrase ? '片語' : '單字'}！`
+          : (isPhrase ? '片語本目前是空的！' : '生字本目前是空的！');
+      }
       if (descEl) {
-        descEl.textContent = isPhrase
-          ? '點擊上方「➕ 手動新增片語」輸入想背的片語，或使用批次貼上、圖片辨識一次匯入多筆。'
-          : '您可以點擊上方「➕ 手動新增單字」輸入想背的單字，或在單字卡庫與文章閱讀中點擊 ⭐ 星號收藏生詞。';
+        descEl.textContent = isFilteredCat
+          ? `您可以點擊上方「➕ 手動新增${isPhrase ? '片語' : '單字'}」直接加入此分類，或在「全部」頁籤將現有單字歸類到「${catLabel}」。`
+          : (isPhrase
+            ? '點擊上方「➕ 手動新增片語」輸入想背的片語，或使用批次貼上、圖片辨識一次匯入多筆。'
+            : '您可以點擊上方「➕ 手動新增單字」輸入想背的單字，或在單字卡庫與文章閱讀中點擊 ⭐ 星號收藏生詞。');
       }
       if (addBtn) addBtn.textContent = isPhrase ? '➕ 立即新增片語' : '➕ 立即手動新增';
     }
@@ -431,29 +613,48 @@ function renderWordbook(filterText = '') {
   if (emptyState) emptyState.style.display = 'none';
 
   filtered.forEach(item => {
+    const itemCat = (item.category || '').trim();
+    const catOptionsHtml = [
+      `<option value="" ${itemCat === '' ? 'selected' : ''}>未分類</option>`,
+      ...categories.map(c => `<option value="${wbEscapeHtml(c)}" ${itemCat === c ? 'selected' : ''}>${wbEscapeHtml(c)}</option>`)
+    ].join('');
+
     const card = document.createElement('div');
     card.className = 'wb-card';
     card.innerHTML = `
       <div>
         <div class="wb-card-header">
-          <span class="wb-word">${item.word}</span>
+          <span class="wb-word">${wbEscapeHtml(item.word)}</span>
           <div class="wb-card-tools">
             ${isPhrase ? '<span class="wb-kind-pill">片語</span>' : ''}
             <button class="card-audio-btn-sm" title="朗讀">🔊</button>
           </div>
         </div>
-        ${item.phonetic ? `<p class="wb-phonetic">${item.phonetic}</p>` : ''}
-        <p class="wb-def">${item.pos ? `<strong>[${item.pos}]</strong> ` : ''}${item.definition}</p>
-        ${item.example ? `<p style="font-size:0.85rem; color:var(--text-muted); font-style:italic;">"${item.example}"</p>` : ''}
-        ${item.exampleTranslation ? `<p style="font-size:0.8rem; color:var(--text-muted);">${item.exampleTranslation}</p>` : ''}
+        ${item.phonetic ? `<p class="wb-phonetic">${wbEscapeHtml(item.phonetic)}</p>` : ''}
+        <p class="wb-def">${item.pos ? `<strong>[${wbEscapeHtml(item.pos)}]</strong> ` : ''}${wbEscapeHtml(item.definition)}</p>
+        ${item.example ? `<p style="font-size:0.85rem; color:var(--text-muted); font-style:italic;">"${wbEscapeHtml(item.example)}"</p>` : ''}
+        ${item.exampleTranslation ? `<p style="font-size:0.8rem; color:var(--text-muted);">${wbEscapeHtml(item.exampleTranslation)}</p>` : ''}
       </div>
       <div class="wb-footer">
-        <span style="font-size:0.75rem; color:var(--text-light);">收藏於: ${item.dateAdded || '近期'}</span>
+        <div class="wb-footer-meta">
+          <select class="wb-card-cat-select ${itemCat ? 'has-cat' : ''}" title="切換所屬分類">
+            ${catOptionsHtml}
+          </select>
+          <span class="wb-date-text">${wbEscapeHtml(item.dateAdded || '近期')}</span>
+        </div>
         <button class="btn btn-sm btn-danger-outline btn-remove-wb" title="${isPhrase ? '從片語本刪除' : '從生字本刪除'}">移除</button>
       </div>
     `;
 
     card.querySelector('.card-audio-btn-sm').onclick = () => SpeechEngine.speak(item.word);
+    card.querySelector('.wb-card-cat-select').onchange = (e) => {
+      const nextCat = e.target.value;
+      AppState.setEntryCategory(item.word, nextCat, isPhrase);
+      renderWordbook(document.getElementById('wbSearchInput')?.value || '');
+      showToast(nextCat
+        ? `📁 已將【${item.word}】歸類至「${nextCat}」`
+        : `📁 已將【${item.word}】設為「未分類」`);
+    };
     card.querySelector('.btn-remove-wb').onclick = () => {
       if (isPhrase) {
         AppState.removePhrase(item.word);
@@ -477,8 +678,154 @@ function renderWordbook(filterText = '') {
 const WordbookModule = {
   currentAddMode: 'single', // 'single' | 'batch' | 'ocr'
   currentKind: 'word',      // 'word' | 'phrase'
+  currentCategory: '__all__', // '__all__' | '__uncategorized__' | category name
   ocrImageBase64: null,
   ocrDetectedWords: [],
+
+  /** 切換自訂分類篩選 */
+  switchCategory(category) {
+    this.currentCategory = category || '__all__';
+    renderWordbook(document.getElementById('wbSearchInput')?.value || '');
+  },
+
+  /** 取得目前分類下的單字／片語清單 */
+  getFilteredCollection() {
+    const isPhrase = this.currentKind === 'phrase';
+    const items = isPhrase ? AppState.getPhrases() : AppState.getStarredWords();
+    if (this.currentCategory === '__all__') return items;
+    if (this.currentCategory === '__uncategorized__') {
+      return items.filter(w => !(w.category || '').trim());
+    }
+    return items.filter(w => (w.category || '').trim() === this.currentCategory);
+  },
+
+  /** 填充新增彈窗中的分類下拉選單 */
+  populateAddCategorySelect(selectedValue = null) {
+    const sel = document.getElementById('wbAddCategorySelect');
+    if (!sel) return;
+    const cats = AppState.getWordbookCategories();
+    const defaultVal = selectedValue !== null
+      ? selectedValue
+      : (this.currentCategory !== '__all__' && this.currentCategory !== '__uncategorized__' ? this.currentCategory : '');
+    sel.innerHTML = `<option value="">未分類</option>` +
+      cats.map(c => `<option value="${wbEscapeHtml(c)}">${wbEscapeHtml(c)}</option>`).join('');
+    sel.value = cats.includes(defaultVal) ? defaultVal : '';
+  },
+
+  /** 彈窗內現場建立新分類 */
+  quickAddCategoryFromModal() {
+    const name = prompt('請輸入新分類名稱（例如：一次段考、二次段考、Unit 5）：');
+    if (!name || !name.trim()) return;
+    const clean = name.trim().slice(0, 30);
+    if (clean === '全部' || clean === '未分類') {
+      showToast('⚠️ 分類名稱不能為「全部」或「未分類」');
+      return;
+    }
+    const added = AppState.addWordbookCategory(clean);
+    this.populateAddCategorySelect(clean);
+    renderWordbook(document.getElementById('wbSearchInput')?.value || '');
+    if (added) {
+      showToast(`📁 已新增分類「${clean}」並自動選取`);
+    } else {
+      showToast(`📁 已選取現有分類「${clean}」`);
+    }
+  },
+
+  /* ---------- 分類管理彈窗 ---------- */
+
+  openCategoryModal() {
+    const modal = document.getElementById('wbCategoryModal');
+    if (!modal) return;
+    const input = document.getElementById('wbNewCatInput');
+    if (input) input.value = '';
+    this.renderCategoryManageList();
+    modal.style.display = 'flex';
+    setTimeout(() => input?.focus(), 60);
+  },
+
+  closeCategoryModal() {
+    const modal = document.getElementById('wbCategoryModal');
+    if (modal) modal.style.display = 'none';
+  },
+
+  createCategoryFromModal() {
+    const input = document.getElementById('wbNewCatInput');
+    const name = (input?.value || '').trim().slice(0, 30);
+    if (!name) {
+      showToast('請輸入分類名稱！');
+      input?.focus();
+      return;
+    }
+    if (name === '全部' || name === '未分類') {
+      showToast('⚠️ 分類名稱不能為「全部」或「未分類」');
+      return;
+    }
+    if (!AppState.addWordbookCategory(name)) {
+      showToast(`「${name}」分類已存在！`);
+      return;
+    }
+    if (input) input.value = '';
+    this.renderCategoryManageList();
+    renderWordbook(document.getElementById('wbSearchInput')?.value || '');
+    showToast(`📁 已新增分類「${name}」`);
+  },
+
+  deleteCategoryFromModal(catName) {
+    if (!confirm(`確定要刪除分類「${catName}」嗎？\n\n（原本在這個分類的單字不會被刪除，會自動移回「未分類」）`)) return;
+    AppState.deleteWordbookCategory(catName);
+    if (this.currentCategory === catName) {
+      this.currentCategory = '__all__';
+    }
+    this.renderCategoryManageList();
+    renderWordbook(document.getElementById('wbSearchInput')?.value || '');
+    showToast(`已刪除分類「${catName}」`);
+  },
+
+  renameCategoryFromModal(oldName) {
+    const nextName = prompt(`將分類「${oldName}」重新命名為：`, oldName);
+    if (!nextName || !nextName.trim() || nextName.trim() === oldName) return;
+    const clean = nextName.trim().slice(0, 30);
+    if (!AppState.renameWordbookCategory(oldName, clean)) {
+      showToast('重新命名失敗（名稱可能重複或無效）');
+      return;
+    }
+    if (this.currentCategory === oldName) {
+      this.currentCategory = clean;
+    }
+    this.renderCategoryManageList();
+    renderWordbook(document.getElementById('wbSearchInput')?.value || '');
+    showToast(`📁 已將分類改名為「${clean}」`);
+  },
+
+  renderCategoryManageList() {
+    const listEl = document.getElementById('wbCatManageList');
+    if (!listEl) return;
+    const cats = AppState.getWordbookCategories();
+    const allItems = [...AppState.getStarredWords(), ...AppState.getPhrases()];
+    if (cats.length === 0) {
+      listEl.innerHTML = '<div style="color:var(--text-muted); font-size:0.85rem; padding:0.75rem 0;">目前尚未建立任何自訂分類，請在上方輸入名稱新增。</div>';
+      return;
+    }
+    listEl.innerHTML = '';
+    cats.forEach(cat => {
+      const count = allItems.filter(w => (w.category || '').trim() === cat).length;
+      const row = document.createElement('div');
+      row.className = 'wb-cat-manage-item';
+      row.innerHTML = `
+        <div class="wb-cat-manage-info">
+          <strong>📁 ${wbEscapeHtml(cat)}</strong>
+          <span>${count} 筆收藏</span>
+        </div>
+        <div class="wb-cat-manage-btns">
+          <button type="button" class="btn btn-sm btn-outline btn-rename-cat">改名</button>
+          <button type="button" class="btn btn-sm btn-danger-outline btn-del-cat">刪除</button>
+        </div>
+      `;
+      row.querySelector('.btn-rename-cat').onclick = () => this.renameCategoryFromModal(cat);
+      row.querySelector('.btn-del-cat').onclick = () => this.deleteCategoryFromModal(cat);
+      listEl.appendChild(row);
+    });
+  },
 
   /** 切換生字本 / 片語本分類 */
   switchKind(kind) {
@@ -554,6 +901,7 @@ const WordbookModule = {
     const modal = document.getElementById('addWordbookModal');
     if (!modal) return;
     this.applyAddModalLabels();
+    this.populateAddCategorySelect();
     this.switchAddMode('single');
 
     const inputWord = document.getElementById('wbInputWord');
@@ -823,6 +1171,8 @@ const WordbookModule = {
     const isPhrase = this.currentKind === 'phrase';
     const unit = isPhrase ? '片語' : '單字';
     const bookName = isPhrase ? '片語本' : '生字本';
+    const selectedCategory = document.getElementById('wbAddCategorySelect')?.value || '';
+    const catSuffix = selectedCategory ? `（分類：${selectedCategory}）` : '';
 
     if (this.currentAddMode === 'single') {
       let rawW = document.getElementById('wbInputWord')?.value.trim();
@@ -852,15 +1202,16 @@ const WordbookModule = {
         pos: parsed.pos || pos,
         phonetic: phonetic,
         example: example,
-        exampleTranslation: exampleZh
+        exampleTranslation: exampleZh,
+        category: selectedCategory
       });
 
       this.closeAddModal();
       renderWordbook();
       if (window.VocabModule && !isPhrase) VocabModule.applyFilter(VocabModule.currentFilter);
       showToast(isPhrase
-        ? `💬 成功新增片語【${parsed.word}】至片語本！`
-        : `⭐ 成功新增【${parsed.word}】至生字本！（已自動分離中英文字詞）`);
+        ? `💬 成功新增片語【${parsed.word}】至片語本！${catSuffix}`
+        : `⭐ 成功新增【${parsed.word}】至生字本！${catSuffix}`);
 
     } else if (this.currentAddMode === 'batch') {
       const text = document.getElementById('wbBatchText')?.value.trim();
@@ -880,7 +1231,8 @@ const WordbookModule = {
         this._addEntry({
           word: parsed.word,
           definition: parsed.definition,
-          pos: parsed.pos || (isPhrase ? 'phr.' : 'n.')
+          pos: parsed.pos || (isPhrase ? 'phr.' : 'n.'),
+          category: selectedCategory
         });
         count++;
       });
@@ -894,8 +1246,8 @@ const WordbookModule = {
       renderWordbook();
       if (window.VocabModule && !isPhrase) VocabModule.applyFilter(VocabModule.currentFilter);
       showToast(isPhrase
-        ? `💬 成功批次新增 ${count} 筆片語至片語本！`
-        : `⭐ 成功批次新增 ${count} 筆單字至個人生字本！（已自動從每日單字卡排除）`);
+        ? `💬 成功批次新增 ${count} 筆片語至片語本！${catSuffix}`
+        : `⭐ 成功批次新增 ${count} 筆單字至個人生字本！${catSuffix}`);
 
     } else if (this.currentAddMode === 'ocr') {
       const checkedBoxes = document.querySelectorAll('#wbOcrWordsList input[type="checkbox"]:checked');
@@ -915,7 +1267,8 @@ const WordbookModule = {
             definition: parsed.definition,
             pos: parsed.pos || (isPhrase ? 'phr.' : (item.pos || 'n.')),
             phonetic: item.phonetic || '',
-            example: item.example || ''
+            example: item.example || '',
+            category: selectedCategory
           });
           count++;
         }
@@ -925,8 +1278,8 @@ const WordbookModule = {
       renderWordbook();
       if (window.VocabModule && !isPhrase) VocabModule.applyFilter(VocabModule.currentFilter);
       showToast(isPhrase
-        ? `💬 成功從圖片辨識匯入 ${count} 筆片語至片語本！`
-        : `⭐ 成功從圖片辨識匯入 ${count} 筆單字至個人生字本！（已自動從每日單字卡排除）`);
+        ? `💬 成功從圖片辨識匯入 ${count} 筆片語至片語本！${catSuffix}`
+        : `⭐ 成功從圖片辨識匯入 ${count} 筆單字至個人生字本！${catSuffix}`);
     }
   }
 };
@@ -1191,6 +1544,13 @@ document.addEventListener('DOMContentLoaded', async () => {
   const wbSearch = document.getElementById('wbSearchInput');
   wbSearch?.addEventListener('input', (e) => renderWordbook(e.target.value));
 
+  document.getElementById('wbNewCatInput')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      WordbookModule.createCategoryFromModal();
+    }
+  });
+
   document.getElementById('btnClearWordbook')?.addEventListener('click', () => {
     const isPhrase = WordbookModule.currentKind === 'phrase';
     const label = isPhrase ? '片語本中的所有片語' : '生字本中的所有單字';
@@ -1208,17 +1568,20 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   document.getElementById('btnExportWordbook')?.addEventListener('click', () => {
     const isPhrase = WordbookModule.currentKind === 'phrase';
-    const items = isPhrase ? AppState.getPhrases() : AppState.getStarredWords();
+    const items = WordbookModule.getFilteredCollection();
+    const catName = WordbookModule.currentCategory === '__all__'
+      ? ''
+      : (WordbookModule.currentCategory === '__uncategorized__' ? '未分類' : WordbookModule.currentCategory);
     if (items.length === 0) {
-      alert(isPhrase ? "片語本目前沒有任何片語可匯出！" : "生字本目前沒有任何單字可匯出！");
+      alert(isPhrase ? "目前分類沒有任何片語可匯出！" : "目前分類沒有任何單字可匯出！");
       return;
     }
-    const exportText = items.map(w => `${w.word}\t[${w.pos || ''}]\t${w.definition}\t"${w.example || ''}"`).join('\n');
+    const exportText = items.map(w => `${w.word}\t[${w.pos || ''}]\t${w.definition}\t${w.category ? `[${w.category}]` : ''}\t"${w.example || ''}"`).join('\n');
     const blob = new Blob([exportText], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `PhonemeWorms_${isPhrase ? '片語本' : '生字本'}_${new Date().toISOString().slice(0, 10)}.txt`;
+    a.download = `PhonemeWorms_${isPhrase ? '片語本' : '生字本'}${catName ? '_' + catName : ''}_${new Date().toISOString().slice(0, 10)}.txt`;
     a.click();
     URL.revokeObjectURL(url);
     showToast(isPhrase ? "📥 片語本已成功匯出為純文字檔！" : "📥 生字本已成功匯出為純文字檔！");
@@ -1226,13 +1589,16 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   document.getElementById('btnDrillStarred')?.addEventListener('click', () => {
     const isPhrase = WordbookModule.currentKind === 'phrase';
-    const items = isPhrase ? AppState.getPhrases() : AppState.getStarredWords();
+    const items = WordbookModule.getFilteredCollection();
+    const catLabel = WordbookModule.currentCategory === '__all__'
+      ? ''
+      : (WordbookModule.currentCategory === '__uncategorized__' ? '「未分類」' : `「${WordbookModule.currentCategory}」`);
     if (items.length === 0) {
-      alert(isPhrase ? "片語本目前沒有片語，請先新增片語！" : "生字本目前沒有單字，請先收藏生字！");
+      alert(isPhrase ? `目前${catLabel}沒有片語，請先新增片語！` : `目前${catLabel}沒有單字，請先收藏生字！`);
       return;
     }
     switchTab('vocab');
     VocabModule.startDailyGradedQuiz(items);
-    showToast(isPhrase ? "🎯 已切換至片語抽考模式！" : "🎯 已切換至單字抽考模式！");
+    showToast(isPhrase ? `🎯 已切換至${catLabel}片語抽考模式！` : `🎯 已切換至${catLabel}單字抽考模式！`);
   });
 });

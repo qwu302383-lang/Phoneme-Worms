@@ -405,7 +405,7 @@ const AuthModule = {
       if (!key) return;
       const prev = map.get(key) || {};
       const merged = { ...prev, ...item };
-      ['phonetic', 'pos', 'definition', 'example', 'exampleTranslation', 'dateAdded', 'kind'].forEach((field) => {
+      ['phonetic', 'pos', 'definition', 'example', 'exampleTranslation', 'dateAdded', 'kind', 'category'].forEach((field) => {
         if (!merged[field] && prev[field]) merged[field] = prev[field];
       });
       map.set(key, merged);
@@ -430,6 +430,14 @@ const AuthModule = {
       ...((state.mastered || []).map(String))
     ]));
     localStorage.setItem(AppState.MASTERED_KEY, JSON.stringify(mastered));
+
+    if (typeof AppState.getWordbookCategories === 'function' && AppState.WB_CATEGORIES_KEY) {
+      const mergedCats = Array.from(new Set([
+        ...(AppState.getWordbookCategories() || []),
+        ...((state.wbCategories || []).map(c => String(c).trim()).filter(Boolean))
+      ]));
+      localStorage.setItem(AppState.WB_CATEGORIES_KEY, JSON.stringify(mergedCats));
+    }
 
     const localStats = AppState.getStats();
     const mergedStats = { ...localStats };
@@ -464,6 +472,7 @@ const AuthModule = {
           wordbook: AppState.getStarredWords(),
           phrases: AppState.getPhrases(),
           mastered: AppState.getMasteredIds(),
+          wbCategories: typeof AppState.getWordbookCategories === 'function' ? AppState.getWordbookCategories() : [],
           stats: AppState.getStats(),
           merge: !!mergeMode
         })

@@ -736,6 +736,18 @@
         </button>
       </div>
 
+      <!-- 自訂主題 / 段考分類標籤列 -->
+      <div class="wb-category-bar" id="wbCategoryBar">
+        <div class="wb-category-pills" id="wbCategoryPills">
+          <!-- 由 JS 動態渲染：全部、一次段考、二次段考、三次段考、自訂分類、未分類 -->
+        </div>
+        <div class="wb-category-actions">
+          <button type="button" class="btn btn-sm btn-outline wb-cat-add-btn" onclick="WordbookModule.openCategoryModal()" title="新增或管理自訂分類">
+            ➕ 新增 / 管理分類
+          </button>
+        </div>
+      </div>
+
       <!-- 雲端同步提示（未登入時顯示） -->
       <div class="wb-sync-hint" id="wbSyncHint">
         <span>☁️ 目前是訪客模式，收藏只存在這台裝置。登入後會自動存到雲端，換裝置也不怕消失。</span>
@@ -774,6 +786,15 @@
               <button type="button" class="wb-tab-btn active" id="wbTabSingle" onclick="WordbookModule.switchAddMode('single')">✏️ 單筆詳細輸入</button>
               <button type="button" class="wb-tab-btn" id="wbTabBatch" onclick="WordbookModule.switchAddMode('batch')">📋 批次文字貼上</button>
               <button type="button" class="wb-tab-btn" id="wbTabOcr" onclick="WordbookModule.switchAddMode('ocr')">📸 圖片辨識匯入 (OCR)</button>
+            </div>
+
+            <!-- 共用：選擇歸屬分類（段考／主題） -->
+            <div class="wb-modal-cat-row">
+              <label for="wbAddCategorySelect">📁 歸屬分類：</label>
+              <select id="wbAddCategorySelect" class="form-input wb-modal-cat-select">
+                <option value="">未分類</option>
+              </select>
+              <button type="button" class="btn btn-sm btn-outline" onclick="WordbookModule.quickAddCategoryFromModal()" title="現場建立新分類">➕ 建新分類</button>
             </div>
 
             <!-- 單筆輸入區 -->
@@ -901,6 +922,37 @@ resilience 韌性；復原能力
           <div class="modal-footer">
             <button type="button" class="btn btn-outline" onclick="WordbookModule.closeAddModal()">取消</button>
             <button type="button" class="btn btn-primary" id="btnWbConfirmAdd" onclick="WordbookModule.saveWord()">確認新增至生字本</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 彈窗：新增 / 管理生字本分類 -->
+      <div class="cq-modal" id="wbCategoryModal" style="display: none;">
+        <div class="modal-overlay" onclick="WordbookModule.closeCategoryModal()"></div>
+        <div class="modal-card" style="max-width: 460px; width: 92%;">
+          <div class="modal-header">
+            <h4>📁 管理生字本分類</h4>
+            <button class="btn-close-modal" onclick="WordbookModule.closeCategoryModal()">&times;</button>
+          </div>
+          <div class="modal-body">
+            <div class="form-group" style="margin-bottom: 1.1rem;">
+              <label>新增自訂分類（如：一次段考、二次段考、多益高頻字）</label>
+              <div style="display: flex; gap: 0.5rem;">
+                <input type="text" id="wbNewCatInput" class="form-input" placeholder="輸入新分類名稱..." maxlength="30" style="flex: 1;">
+                <button type="button" class="btn btn-primary" onclick="WordbookModule.createCategoryFromModal()">➕ 新增</button>
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label>現有分類清單</label>
+              <div class="wb-cat-manage-list" id="wbCatManageList">
+                <!-- 由 JS 動態渲染 -->
+              </div>
+              <span class="upload-tip" style="margin-top: 0.5rem; display: block;">💡 刪除分類時，原本在該分類中的單字不會被刪除，會自動移回「未分類」。</span>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-primary" onclick="WordbookModule.closeCategoryModal()">完成</button>
           </div>
         </div>
       </div>
@@ -1792,7 +1844,7 @@ apple - 蘋果
   <script src="https://accounts.google.com/gsi/client" async defer></script>
 
   <!-- 前端核心 JavaScript 模組 -->
-  <script src="/static/js/auth.js?v=20261201"></script>
+  <script src="/static/js/auth.js?v=20261205"></script>
   <script src="/static/js/speech.js?v=20261127a"></script>
   <script src="/static/js/vocab.js?v=20261127a"></script>
   <script src="/static/js/ai_tutor.js?v=20261127a"></script>
@@ -1800,6 +1852,6 @@ apple - 蘋果
   <script src="/static/js/quiz.js?v=20261127a"></script>
         <script src="/static/js/custom_quiz.js?v=20261127a"></script>
     <script src="/static/js/pk_battle.js?v=20261127a"></script>
-  <script src="/static/js/app.js?v=20261127a"></script>
+  <script src="/static/js/app.js?v=20261205"></script>
 </body>
 </html>
