@@ -735,6 +735,94 @@ def ai_parse_wordbook_text():
     return jsonify({"success": False, "fallback": True, "message": "AI 解析暫時無回應，已自動切換本機智慧解析"}), 200
 
 
+@app.route("/api/custom_quiz/generate_cloze", methods=["POST"])
+def generate_custom_cloze():
+    """使用 Gemini AI 為自訂測驗單字動態生成道地的情境克漏字例句（含挖空與中文翻譯）。"""
+    data = request.get_json(silent=True) or {}
+    words = data.get("words") or []
+    if not isinstance(words, list) or len(words) == 0:
+        return jsonify({"success": False, "message": "請提供至少一個單字"}), 400
+
+    clean_req = []
+    for item in words[:30]:
+        if isinstance(item, dict) and str(item.get("word", "")).strip():
+            clean_req.append({
+                "word": str(item.get("word", "")).strip()[:80],
+                "pos": str(item.get("pos", "n.")).strip()[:20],
+                "definition": str(item.get("definition", "")).strip()[:200],
+            })
+
+    if not clean_req:
+        return jsonify({"success": False, "message": "無有效單字"}), 400
+
+    if not GEMINI_API_KEY:
+        return jsonify({"success": False, "fallback": True}), 200
+
+    words_lines = "\n".join(
+        f"- {w['word']} ({w['pos']}): {w['definition']}" for w in clean_req
+    )
+    prompt = f"""你是專業的台灣高中學測與多益英語出題老師。請為以下每個單字設計 1 句自然、語意明確、適合做「克漏字填空測驗」的英文例句。
+
+出題規則：
+1. 每個單字的句子長度約 10~20 個字，語意線索要足夠明確，讓學生能從上下文選出正確單字。
+2. 必須將目標單字（原形、不要加 s/ed/ing 變化，以便直接與選項吻合）的位置替換成 `______`（6 個底線）。
+3. 不可在句子中出現目標單字本身。
+4. 同時附上該完整句子的「繁體中文翻譯」（`zh`）。
+5. 請直接回傳 JSON 陣列，格式如下，不要附加任何 markdown 說明：
+[
+  {{"word": "triumph", "sentence": "After months of hard work, the team celebrated their ______ in the championship.", "zh": "經過數個月的努力，團隊慶祝他們在錦標賽中的勝利。"}}
+]
+
+單字清單：
+{words_lines}"""
+
+    models_to_try = _build_ocr_models()
+    for model_name in models_to_try:
+        try:
+            endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={GEMINI_API_KEY}"
+            payload = {
+                "contents": [{"parts": [{"text": prompt}]}],
+                "generationConfig": {
+                    "temperature": 0.3,
+                    "responseMimeType": "application/json",
+                }
+            }
+            resp = requests.post(endpoint, json=payload, timeout=25)
+            if resp.status_code != 200:
+                continue
+            res_json = resp.json()
+            candidates = res_json.get("candidates") or []
+            if not candidates:
+                continue
+            raw_out = _extract_candidate_text(candidates[0])
+            if not raw_out:
+                continue
+            cleaned_json = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_out.strip(), flags=re.IGNORECASE)
+            parsed = json.loads(cleaned_json)
+            if isinstance(parsed, dict):
+                parsed = parsed.get("items") or parsed.get("sentences") or parsed.get("data") or []
+            if not isinstance(parsed, list):
+                continue
+
+            cloze_map = {}
+            for entry in parsed:
+                if not isinstance(entry, dict):
+                    continue
+                w = str(entry.get("word", "")).strip().lower()
+                s = str(entry.get("sentence", "")).strip()
+                zh = str(entry.get("zh", "")).strip()
+                if w and s and "____" in s:
+                    cloze_map[w] = {"sentence": s, "zh": zh}
+
+            if cloze_map:
+                return jsonify({"success": True, "clozes": cloze_map, "model": model_name})
+        except Exception as exc:
+            logging.warning(f"AI cloze gen failed on {model_name}: {exc}")
+            continue
+
+    return jsonify({"success": False, "fallback": True}), 200
+
+
 # -------------------------------------------------------------
 # 使用者帳號與雲端同步（登入後生字本 / 片語本永久保存）
 # -------------------------------------------------------------

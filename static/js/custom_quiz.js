@@ -406,7 +406,7 @@ const CustomQuizModule = {
   /**
    * 生成客製化測驗考卷
    */
-  generateQuiz() {
+  async generateQuiz() {
     const allAvailable = this.getCurrentSourceList();
     const selectedWords = allAvailable.filter(w => this.selectedWordIds.has(w.id));
 
@@ -435,6 +435,65 @@ const CustomQuizModule = {
     if (countSetting !== 'all') {
       const maxCount = parseInt(countSetting, 10);
       quizPool = quizPool.slice(0, maxCount);
+    }
+
+    // 若包含「情境例句克漏字」，自動為缺乏例句的生字呼叫 AI 生成道地克漏字例句
+    if (selectedTypes.includes('sentence_cloze')) {
+      const needClozeWords = [];
+      quizPool.forEach((wordObj, idx) => {
+        const qType = selectedTypes[idx % selectedTypes.length];
+        if (qType === 'sentence_cloze') {
+          const w = (wordObj.word || '').trim();
+          const ex = (wordObj.example || '').trim();
+          const escaped = w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          const hasValidEx = ex && new RegExp(`\\b${escaped}(?:s|es|ed|ing|d)?\\b`, 'i').test(ex);
+          if (!hasValidEx && w) {
+            needClozeWords.push({
+              word: w,
+              pos: wordObj.pos || 'n.',
+              definition: wordObj.definition || ''
+            });
+          }
+        }
+      });
+
+      if (needClozeWords.length > 0) {
+        const startBtn = document.getElementById('btnStartCustomQuiz');
+        const origHtml = startBtn ? startBtn.innerHTML : '';
+        if (startBtn) {
+          startBtn.disabled = true;
+          startBtn.innerHTML = '<span>🤖 AI 正在生成情境克漏字題目…</span>';
+        }
+        try {
+          const res = await fetch('/api/custom_quiz/generate_cloze', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ words: needClozeWords })
+          });
+          const data = await res.json();
+          if (data && data.success && data.clozes) {
+            quizPool = quizPool.map(item => {
+              const key = (item.word || '').trim().toLowerCase();
+              const gen = data.clozes[key];
+              if (gen && gen.sentence) {
+                return {
+                  ...item,
+                  clozeSentence: gen.sentence,
+                  clozeZh: gen.zh || ''
+                };
+              }
+              return item;
+            });
+          }
+        } catch (e) {
+          console.warn('AI cloze generation fallback to local templates:', e);
+        } finally {
+          if (startBtn) {
+            startBtn.disabled = false;
+            startBtn.innerHTML = origHtml || '<span>🚀 立即生成並開始測驗</span>';
+          }
+        }
+      }
     }
 
     // 建立題目清單
@@ -527,11 +586,32 @@ const CustomQuizModule = {
       const distractors = this.getHighQualityDistractors(targetWord, 'en', allWords);
       questionItem.typeLabel = '📝 情境例句克漏字';
       questionItem.heroType = 'cloze';
-      const rawExample = targetWord.example || `The team must ______ this critical plan effectively.`;
-      const regex = new RegExp(`\\b${targetWord.word}\\b`, 'gi');
-      const clozeSentence = rawExample.replace(regex, '________');
-      questionItem.stem = '請根據語意情境與文法，選出最適合填入空格中的單字：';
-      questionItem.substem = `"${clozeSentence}"`;
+      const escapedWord = targetWord.word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const wordRegex = new RegExp(`\\b${escapedWord}(?:s|es|ed|ing|d)?\\b`, 'gi');
+      let clozeSentence = '';
+      if (targetWord.clozeSentence) {
+        clozeSentence = targetWord.clozeSentence;
+      } else if (targetWord.example && wordRegex.test(targetWord.example)) {
+        clozeSentence = targetWord.example.replace(wordRegex, '________');
+      } else {
+        const pos = (targetWord.pos || '').toLowerCase();
+        if (pos.includes('v')) {
+          clozeSentence = `In this situation, we need to ________ (${targetWord.definition}) carefully.`;
+        } else if (pos.includes('adj')) {
+          clozeSentence = `Everyone agreed that the result was remarkably ________ (${targetWord.definition}).`;
+        } else if (pos.includes('adv')) {
+          clozeSentence = `She handled the unexpected challenge ________ (${targetWord.definition}).`;
+        } else {
+          clozeSentence = `The speaker emphasized the importance of ________ (${targetWord.definition}) in daily life.`;
+        }
+      }
+      questionItem.heroWord = clozeSentence;
+      questionItem.heroPos = targetWord.pos || 'n.';
+      questionItem.clozeZh = targetWord.clozeZh || targetWord.exampleTranslation || '';
+      questionItem.stem = '請根據上下文語意與詞性，選出最適合填入空格的英文單字：';
+      questionItem.substem = questionItem.clozeZh
+        ? `💡 句意線索：${questionItem.clozeZh}`
+        : `詞性提示：${targetWord.pos || 'n.'}`;
       questionItem.options = [targetWord.word, ...distractors].sort(() => 0.5 - Math.random());
       questionItem.answer = targetWord.word;
     }
@@ -644,6 +724,10 @@ const CustomQuizModule = {
 
     if (q.heroType) {
       if (heroBox) heroBox.style.display = 'block';
+      if (heroWord) {
+        heroWord.style.fontSize = '';
+        heroWord.style.lineHeight = '';
+      }
 
       if (q.heroType === 'en_to_zh') {
         if (heroBox) heroBox.className = 'cq-hero-word-box';
@@ -721,6 +805,24 @@ const CustomQuizModule = {
           heroAudioBtn.innerHTML = '🔊 朗讀發音';
           heroAudioBtn.onclick = () => SpeechEngine.speak(q.target.word);
         }
+      }
+      else if (q.heroType === 'cloze') {
+        if (heroBox) heroBox.className = 'cq-hero-word-box cloze-mode';
+        if (heroBadge) {
+          heroBadge.className = 'cq-hero-badge';
+          heroBadge.textContent = '📝 情境例句克漏字 (選出最適合填入空格的單字)';
+        }
+        if (heroWord) {
+          heroWord.style.fontSize = '1.35rem';
+          heroWord.style.lineHeight = '1.6';
+          heroWord.textContent = q.heroWord;
+        }
+        if (heroPhonetic) heroPhonetic.style.display = 'none';
+        if (heroPos) {
+          heroPos.style.display = 'inline-block';
+          heroPos.textContent = q.heroPos || '';
+        }
+        if (heroAudioBtn) heroAudioBtn.style.display = 'none';
       }
       else {
         if (heroBox) heroBox.style.display = 'none';
