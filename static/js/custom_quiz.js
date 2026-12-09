@@ -609,9 +609,7 @@ const CustomQuizModule = {
       questionItem.heroPos = targetWord.pos || 'n.';
       questionItem.clozeZh = targetWord.clozeZh || targetWord.exampleTranslation || '';
       questionItem.stem = '請根據上下文語意與詞性，選出最適合填入空格的英文單字：';
-      questionItem.substem = questionItem.clozeZh
-        ? `💡 句意線索：${questionItem.clozeZh}`
-        : `詞性提示：${targetWord.pos || 'n.'}`;
+      questionItem.substem = `詞性提示：${targetWord.pos || 'n.'}`;
       questionItem.options = [targetWord.word, ...distractors].sort(() => 0.5 - Math.random());
       questionItem.answer = targetWord.word;
     }
@@ -1046,8 +1044,10 @@ const CustomQuizModule = {
     document.getElementById('cqExpPhonetic').textContent = q.target.phonetic || '';
     document.getElementById('cqExpPos').textContent = q.target.pos || '';
     document.getElementById('cqExpDef').textContent = q.target.definition;
-    document.getElementById('cqExpExEn').textContent = q.target.example || '';
-    document.getElementById('cqExpExZh').textContent = q.target.exampleTranslation || '';
+    const filledEx = q.target.example || (q.heroType === 'cloze' && q.heroWord ? q.heroWord.replace(/_{2,}/g, q.target.word) : '');
+    const exZh = q.target.exampleTranslation || q.clozeZh || '';
+    document.getElementById('cqExpExEn').textContent = filledEx;
+    document.getElementById('cqExpExZh').textContent = exZh;
 
     // 星號生字本狀態
     const starBtn = document.getElementById('btnCqExpAddStar');
