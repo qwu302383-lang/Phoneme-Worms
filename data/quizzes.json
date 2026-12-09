@@ -47,7 +47,7 @@
   {
     "id": "quiz-4",
     "type": "cloze",
-    "category": "学测克漏字題組 / 科技與環境",
+    "category": "學測克漏字題組 / 科技與環境",
     "passage": "Urban greening initiatives have gained momentum worldwide as cities grapple with the 'urban heat island' effect. By planting rooftop gardens and preserving native flora, municipalities can significantly mitigate ambient temperatures. (1)______, these vegetative barriers act as natural sponges during torrential downpours, reducing the risk of catastrophic flash floods. Environmental planners emphasize that urban ecosystems (2)______ foster biodiversity, but also tangibly enhance residents' psychological well-being.",
     "questions": [
       {
@@ -467,5 +467,107 @@
     ],
     "answer": 0,
     "explanation": "【考點分析：Had it not been for...（若非當時…）】\n本題考與過去事實相反的固定句型：'If it had not been for...'，省略 If 時倒裝為 'Had it not been for...'，意為「若非當時有急救人員的迅速介入」。主要子句搭配 would have caused，完全對應過去虛擬語氣。\n(A) Had 👉 正確答案（Had it not been for）\n(B) Were (用於與現在事實相反：Were it not for...)\n(C) Should\n(D) Would"
+  },
+  {
+    "id": "quiz-31",
+    "type": "cloze",
+    "category": "學測克漏字題組 / 心理學與專注力",
+    "passage": "In an era dominated by constant digital notifications, sustaining deep concentration has become increasingly rare. Cognitive researchers point out that every time we switch tasks to check a message, our brain pays an attention residue cost, (1)______ our productivity for up to twenty minutes afterward. To counter this fragmentation, many educators recommend scheduling uninterrupted study blocks (2)______ devices are kept completely out of reach.",
+    "questions": [
+      {
+        "subId": 1,
+        "label": "空格 (1)",
+        "question": "Choose the best participle form for blank (1):",
+        "options": [
+          "diminishing",
+          "diminished",
+          "to diminish",
+          "diminish"
+        ],
+        "answer": 0,
+        "explanation": "逗號後方為分詞構句，表示「前面整件事所造成的結果」，為主動語態，故選現在分詞 diminishing（降低、削弱）。"
+      },
+      {
+        "subId": 2,
+        "label": "空格 (2)",
+        "question": "Choose the most appropriate relative adverb for blank (2):",
+        "options": [
+          "which",
+          "where",
+          "what",
+          "how"
+        ],
+        "answer": 1,
+        "explanation": "先行詞為 study blocks（抽象的時間／情境空間），後方子句結構完整（devices are kept out of reach），因此選關係副詞 where（在其中）。"
+      }
+    ]
+  },
+  {
+    "id": "quiz-32",
+    "type": "cloze",
+    "category": "學測克漏字題組 / 海洋生態與保育",
+    "passage": "Coral reefs, often referred to as the rainforests of the sea, support roughly a quarter of all marine species despite covering less than one percent of the ocean floor. (1)______, rising sea temperatures caused by climate change have triggered widespread coral bleaching events. Unless global carbon emissions are (2)______ reduced within the next decade, scientists warn that many fragile reef ecosystems could face irreversible collapse.",
+    "questions": [
+      {
+        "subId": 1,
+        "label": "空格 (1)",
+        "question": "Choose the best transition word for blank (1):",
+        "options": [
+          "Similarly",
+          "Therefore",
+          "However",
+          "Moreover"
+        ],
+        "answer": 2,
+        "explanation": "前句強調珊瑚礁對海洋生態的重要性，後句轉折指出海水升溫導致珊瑚白化危機，語意轉折故選 However（然而）。"
+      },
+      {
+        "subId": 2,
+        "label": "空格 (2)",
+        "question": "Choose the most suitable adverb to modify reduced in blank (2):",
+        "options": [
+          "substantially",
+          "substantial",
+          "substance",
+          "substantiate"
+        ],
+        "answer": 0,
+        "explanation": "空格位於 are 與過去分詞 reduced 之間，須使用副詞修飾動詞，故選 substantially（大幅地、顯著地）。"
+      }
+    ]
+  },
+  {
+    "id": "quiz-33",
+    "type": "cloze",
+    "category": "多益 Part 6 克漏字題組 / 職場協作",
+    "passage": "Thank you for submitting the quarterly budget proposal ahead of Friday’s deadline. While the marketing projections look promising, the finance committee has requested a brief breakdown of the projected software licensing fees. Please send the revised spreadsheet to Ms. Lin (1)______ Wednesday afternoon so that she can finalize the presentation slides. Your prompt cooperation in this matter is (2)______ appreciated.",
+    "questions": [
+      {
+        "subId": 1,
+        "label": "空格 (1)",
+        "question": "Choose the correct preposition of deadline for blank (1):",
+        "options": [
+          "until",
+          "by",
+          "since",
+          "during"
+        ],
+        "answer": 1,
+        "explanation": "表示「在某個期限之前（完成繳交）」須使用介系詞 by；until 則用於持續性的動作（一直到…為止）。"
+      },
+      {
+        "subId": 2,
+        "label": "空格 (2)",
+        "question": "Choose the most natural collocation adverb for blank (2):",
+        "options": [
+          "greatly",
+          "great",
+          "greatness",
+          "greater"
+        ],
+        "answer": 0,
+        "explanation": "修飾過去分詞 appreciated，英語固定搭配為 greatly appreciated（非常感謝），故選副詞 greatly。"
+      }
+    ]
   }
 ]

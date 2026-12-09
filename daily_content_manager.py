@@ -166,7 +166,8 @@ class DailyContentManager:
         if not force_refresh and date_str in daily_pools and daily_pools[date_str]:
             saved_ids = daily_pools[date_str]
             selected = [q for q in all_quizzes if q.get("id") in saved_ids]
-            if len(selected) >= min(pool_size, len(all_quizzes)):
+            has_cloze = any(q.get("type") == "cloze" for q in selected)
+            if len(selected) >= min(pool_size, len(all_quizzes)) and has_cloze:
                 return selected
 
         unserved = [q for q in all_quizzes if q.get("id") not in served_ids]
@@ -180,9 +181,29 @@ class DailyContentManager:
                 unserved = list(all_quizzes)
 
         random.seed(f"{date_str}-{len(served_ids)}-quizzes")
-        shuffled = list(unserved)
-        random.shuffle(shuffled)
-        chosen = shuffled[:pool_size]
+        unserved_cloze = [q for q in unserved if q.get("type") == "cloze"]
+        unserved_grammar = [q for q in unserved if q.get("type") != "cloze"]
+
+        if len(unserved_cloze) < 2:
+            all_cloze = [q for q in all_quizzes if q.get("type") == "cloze" and q not in unserved_cloze]
+            random.shuffle(all_cloze)
+            unserved_cloze.extend(all_cloze[:max(0, 2 - len(unserved_cloze))])
+        if len(unserved_grammar) < max(1, pool_size - 2):
+            all_grammar = [q for q in all_quizzes if q.get("type") != "cloze" and q not in unserved_grammar]
+            random.shuffle(all_grammar)
+            unserved_grammar.extend(all_grammar[:max(0, (pool_size - 2) - len(unserved_grammar))])
+
+        random.shuffle(unserved_cloze)
+        random.shuffle(unserved_grammar)
+
+        cloze_take = min(2 if pool_size >= 4 else 1, len(unserved_cloze))
+        grammar_take = min(pool_size - cloze_take, len(unserved_grammar))
+        chosen = unserved_cloze[:cloze_take] + unserved_grammar[:grammar_take]
+        if len(chosen) < pool_size:
+            extras = [q for q in unserved if q not in chosen]
+            random.shuffle(extras)
+            chosen.extend(extras[:pool_size - len(chosen)])
+        random.shuffle(chosen)
 
         chosen_ids = [q["id"] for q in chosen]
         daily_pools[date_str] = chosen_ids

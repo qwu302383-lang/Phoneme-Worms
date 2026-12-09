@@ -31,15 +31,27 @@ const QuizModule = {
       console.warn("Using offline quizzes fallback", e);
     }
 
-    this.applyFilter('all');
+    this.applyFilter(this.currentFilter || 'all');
   },
 
-  applyFilter(type) {
+  async applyFilter(type) {
     this.currentFilter = type;
     if (type === 'all') {
       this.filteredQuizzes = [...this.quizzes];
     } else {
       this.filteredQuizzes = this.quizzes.filter(q => q.type === type);
+      // 若當日池剛好沒有此題型，自動從完整題庫載入該題型，避免畫面空白
+      if (this.filteredQuizzes.length === 0) {
+        try {
+          const res = await fetch('/api/quizzes?all=1');
+          const json = await res.json();
+          if (json.success && Array.isArray(json.data)) {
+            this.filteredQuizzes = json.data.filter(q => q.type === type);
+          }
+        } catch (e) {
+          console.warn('Fallback all quizzes fetch failed:', e);
+        }
+      }
     }
     this.renderQuizzes();
   },
@@ -111,6 +123,13 @@ const QuizModule = {
   },
 
   createClozeCard(q, idx) {
+    // 單題型克漏字（含 question / options，無 passage / questions[]）直接以單題卡片渲染
+    if (!q.passage || !Array.isArray(q.questions) || q.questions.length === 0) {
+      if (q.question && Array.isArray(q.options)) {
+        return this.createGrammarCard(q, idx);
+      }
+    }
+
     const card = document.createElement('div');
     card.className = 'quiz-item-card';
 
